@@ -10,21 +10,22 @@ export type StatuslineRuntime = {
 };
 
 export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter[]): StatuslineRuntime {
-  let lastQuota: QuotaStatus | undefined;
+  const lastQuotaByProvider = new Map<string, QuotaStatus>();
 
   async function update(ctx: ExtensionContext): Promise<void> {
     if (!ctx.hasUI) return;
 
+    const provider = ctx.model?.provider;
     const quota = await resolveQuota(ctx, adapters).catch(() => undefined);
-    if (quota) lastQuota = quota;
+    if (quota && provider) lastQuotaByProvider.set(provider, quota);
 
     const snapshot: StatusSnapshot = {
-      provider: ctx.model?.provider,
+      provider,
       model: ctx.model?.id,
       thinkingLevel: pi.getThinkingLevel(),
       context: readContextUsage(ctx),
       sessionCost: readSessionCost(ctx),
-      quota: quota ?? lastQuota,
+      quota: quota ?? (provider ? lastQuotaByProvider.get(provider) : undefined),
     };
 
     ctx.ui.setStatus(STATUS_KEY, formatStatusline(snapshot) || undefined);
@@ -37,7 +38,7 @@ async function resolveQuota(ctx: ExtensionContext, adapters: QuotaAdapter[]): Pr
   const provider = ctx.model?.provider;
   const adapter = adapters.find((candidate) => candidate.provider === provider || provider?.includes(candidate.provider));
   if (!adapter) return undefined;
-  return adapter.getQuota({ signal: ctx.signal });
+  return adapter.getQuota({ signal: ctx.signal, modelRegistry: ctx.modelRegistry });
 }
 
 function readContextUsage(ctx: ExtensionContext): StatusSnapshot["context"] {

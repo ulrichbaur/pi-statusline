@@ -14,6 +14,9 @@ export type QuotaStatus = {
 
 export type QuotaAdapterContext = {
   signal?: AbortSignal;
+  modelRegistry?: {
+    getApiKeyForProvider(provider: string): Promise<string | undefined>;
+  };
 };
 
 export type QuotaAdapter = {
