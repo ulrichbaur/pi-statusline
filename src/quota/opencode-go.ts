@@ -81,6 +81,15 @@ function parseDataSlotFormat(html: string): Partial<Record<"rolling" | "weekly" 
   return result;
 }
 
+function looksLikeDashboard(html: string): boolean {
+  return (
+    html.includes("rollingUsage") ||
+    html.includes("weeklyUsage") ||
+    html.includes("monthlyUsage") ||
+    html.includes('data-slot="usage-item"')
+  );
+}
+
 // ─── main adapter ────────────────────────────────────────────────────────────
 
 function buildQuotaWindows(scraped: Partial<Record<"rolling" | "weekly" | "monthly", ScrapedWindow>>): QuotaWindow[] {
@@ -169,7 +178,20 @@ export function createOpenCodeGoQuotaAdapter(options: OpenCodeGoOptions): QuotaA
         }
 
         const windows = buildQuotaWindows({ rolling, weekly, monthly });
-        return windows.length ? { provider: "opencode-go", windows, fetchedAt: new Date() } : undefined;
+        if (!windows.length) {
+          // Page fetched and looks like the dashboard, but nothing parsed:
+          // the markup likely changed. Surface that instead of vanishing.
+          if (looksLikeDashboard(html)) {
+            return {
+              provider: "opencode-go",
+              windows: [],
+              fetchedAt: new Date(),
+              error: "opencode-go: no usage parsed — parser may be outdated",
+            };
+          }
+          throw new Error("OpenCode Go response does not look like the dashboard");
+        }
+        return { provider: "opencode-go", windows, fetchedAt: new Date() };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         throw new Error(`OpenCode Go quota fetch failed: ${message.slice(0, 200)}`);
