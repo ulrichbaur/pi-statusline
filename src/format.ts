@@ -89,7 +89,8 @@ function formatContext(tokens: number, maxTokens: number | undefined): string {
 function formatQuota(quota: QuotaStatus): string {
   if (quota.error) return quota.error;
   if (!quota.windows.length) return "";
-  return quota.windows.map(formatQuotaWindow).join(` ${DIM}|${R} `);
+  const line = quota.windows.map(formatQuotaWindow).join(` ${DIM}|${R} `);
+  return quota.stale ? `${line} ${DIM}(stale)${R}` : line;
 }
 
 function formatQuotaWindow(window: QuotaWindow): string {

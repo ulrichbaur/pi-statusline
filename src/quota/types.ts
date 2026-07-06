@@ -10,6 +10,8 @@ export type QuotaStatus = {
   provider: QuotaProvider;
   windows: QuotaWindow[];
   fetchedAt: Date;
+  /** Set by the cache wrapper after repeated refresh failures. */
+  stale?: boolean;
   /** Shown in-place when windows is empty, e.g. missing credentials. */
   error?: string;
 };

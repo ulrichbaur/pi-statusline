@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CONFIG_PATH, loadConfig } from "./config.js";
+import { withQuotaCache } from "./quota/cache.js";
 import { createCodexQuotaAdapter } from "./quota/codex.js";
 import { createOpenCodeGoQuotaAdapter } from "./quota/opencode-go.js";
 import type { QuotaAdapter } from "./quota/types.js";
@@ -9,13 +10,15 @@ export default async function (pi: ExtensionAPI) {
   const config = await loadConfig();
   const adapters: QuotaAdapter[] = [];
 
-  if (config.quotas.codex) adapters.push(createCodexQuotaAdapter());
+  if (config.quotas.codex) adapters.push(withQuotaCache(createCodexQuotaAdapter()));
   if (config.quotas.opencodeGo) {
     adapters.push(
-      createOpenCodeGoQuotaAdapter({
-        workspaceId: config.opencodeGo?.workspaceId,
-        authCookie: process.env.OPENCODE_GO_AUTH_COOKIE,
-      }),
+      withQuotaCache(
+        createOpenCodeGoQuotaAdapter({
+          workspaceId: config.opencodeGo?.workspaceId,
+          authCookie: process.env.OPENCODE_GO_AUTH_COOKIE,
+        }),
+      ),
     );
   }
 
