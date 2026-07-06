@@ -1,0 +1,57 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { formatStatusline, type StatusSnapshot } from "./format.js";
+import type { QuotaAdapter, QuotaStatus } from "./quota/types.js";
+
+const STATUS_KEY = "pi-statusline";
+
+export type StatuslineRuntime = {
+  update(ctx: ExtensionContext): Promise<void>;
+};
+
+export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter[]): StatuslineRuntime {
+  let lastQuota: QuotaStatus | undefined;
+
+  async function update(ctx: ExtensionContext): Promise<void> {
+    if (!ctx.hasUI) return;
+
+    const quota = await resolveQuota(ctx, adapters).catch(() => undefined);
+    if (quota) lastQuota = quota;
+
+    const snapshot: StatusSnapshot = {
+      provider: ctx.model?.provider,
+      model: ctx.model?.id,
+      thinkingLevel: pi.getThinkingLevel(),
+      context: readContextUsage(ctx),
+      sessionCost: readSessionCost(ctx),
+      quota: quota ?? lastQuota,
+    };
+
+    ctx.ui.setStatus(STATUS_KEY, formatStatusline(snapshot) || undefined);
+  }
+
+  return { update };
+}
+
+async function resolveQuota(ctx: ExtensionContext, adapters: QuotaAdapter[]): Promise<QuotaStatus | undefined> {
+  const provider = ctx.model?.provider;
+  const adapter = adapters.find((candidate) => candidate.provider === provider || provider?.includes(candidate.provider));
+  if (!adapter) return undefined;
+  return adapter.getQuota({ signal: ctx.signal });
+}
+
+function readContextUsage(ctx: ExtensionContext): StatusSnapshot["context"] {
+  const usage = ctx.getContextUsage() as { tokens: number | null; contextWindow?: number } | undefined;
+  if (usage?.tokens == null) return undefined;
+  return { tokens: usage.tokens, maxTokens: usage.contextWindow ?? ctx.model?.contextWindow };
+}
+
+function readSessionCost(ctx: ExtensionContext): number {
+  let total = 0;
+  for (const entry of ctx.sessionManager.getBranch()) {
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    const message = entry.message as AssistantMessage;
+    total += message.usage?.cost?.total ?? 0;
+  }
+  return total;
+}

@@ -1,0 +1,22 @@
+export type QuotaProvider = "codex" | "opencode-go";
+
+export type QuotaWindow = {
+  label: string;
+  percentRemaining: number;
+  resetsAt?: Date;
+};
+
+export type QuotaStatus = {
+  provider: QuotaProvider;
+  windows: QuotaWindow[];
+  fetchedAt: Date;
+};
+
+export type QuotaAdapterContext = {
+  signal?: AbortSignal;
+};
+
+export type QuotaAdapter = {
+  provider: QuotaProvider;
+  getQuota(ctx: QuotaAdapterContext): Promise<QuotaStatus | undefined>;
+};
