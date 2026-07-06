@@ -1,16 +1,182 @@
-import type { QuotaAdapter } from "./types.js";
+import type { QuotaAdapter, QuotaAdapterContext, QuotaStatus, QuotaWindow } from "./types.js";
 
 export type OpenCodeGoOptions = {
   workspaceId?: string;
   authCookie?: string;
 };
 
-export function createOpenCodeGoQuotaAdapter(_options: OpenCodeGoOptions): QuotaAdapter {
+const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Gecko/20100101 Firefox/148.0";
+const SCRAPE_TIMEOUT_MS = 10_000;
+
+interface ScrapedWindow {
+  usagePercent: number;
+  resetInSec: number;
+}
+
+function parseWindow(html: string, name: string): ScrapedWindow | null {
+  const body = new RegExp(String.raw`${name}:\$R\[\d+\]=\{([^}]*)\}`).exec(html)?.[1];
+  if (!body) return null;
+  const usagePercent = Number(/usagePercent:(-?\d+(?:\.\d+)?)/.exec(body)?.[1]);
+  const resetInSec = Number(/resetInSec:(-?\d+(?:\.\d+)?)/.exec(body)?.[1]);
+  return Number.isFinite(usagePercent) && Number.isFinite(resetInSec) ? { usagePercent, resetInSec } : null;
+}
+
+// ─── data-slot HTML fallback ─────────────────────────────────────────────────
+
+function parseHumanReadableTime(timeStr: string): number | null {
+  const normalized = timeStr.toLowerCase().trim().replace(/\s+/g, " ");
+  if (["reset-now", "reset now", "now", "resets now"].includes(normalized)) return 0;
+
+  let total = 0;
+  const day = normalized.match(/(\d+(?:\.\d+)?)\s*days?/);
+  const hour = normalized.match(/(\d+(?:\.\d+)?)\s*hours?/);
+  const min = normalized.match(/(\d+(?:\.\d+)?)\s*minutes?/);
+  const sec = normalized.match(/(\d+(?:\.\d+)?)\s*seconds?/);
+  const hasDuration = Boolean(day || hour || min || sec);
+
+  if (day) total += Number(day[1]) * 86_400;
+  if (hour) total += Number(hour[1]) * 3_600;
+  if (min) total += Number(min[1]) * 60;
+  if (sec) total += Number(sec[1]);
+
+  return hasDuration ? total : null;
+}
+
+function parseDataSlotFormat(html: string): Partial<Record<"rolling" | "weekly" | "monthly", ScrapedWindow>> {
+  const result: Partial<Record<"rolling" | "weekly" | "monthly", ScrapedWindow>> = {};
+  const items = html.split(/data-slot="usage-item"/);
+
+  for (let i = 1; i < items.length; i++) {
+    const content = items[i];
+
+    const labelMatch = content.match(/data-slot="usage-label">([^<]+)</);
+    if (!labelMatch) continue;
+    const label = labelMatch[1].trim().toLowerCase();
+
+    const usageMatch = content.match(/data-slot="usage-value">[^0-9]*(\d+(?:\.\d+)?)/);
+    if (!usageMatch) continue;
+    const usagePercent = Number(usageMatch[1]);
+
+    const resetMatch = content.match(/data-slot="(reset-time|reset-now)">([\s\S]*?)<\/span>/);
+    if (!resetMatch) continue;
+
+    const resetContent = resetMatch[2]
+      .replace(/<!--\$-->/g, "")
+      .replace(/<!--\/-->/g, "")
+      .replace(/Resets?\s*in\s*/i, "")
+      .trim();
+
+    const resetInSec = resetMatch[1] === "reset-now" ? 0 : parseHumanReadableTime(resetContent);
+
+    if (!Number.isFinite(usagePercent) || resetInSec === null || !Number.isFinite(resetInSec)) continue;
+
+    let windowKey: "rolling" | "weekly" | "monthly" | null = null;
+    if (label.includes("rolling")) windowKey = "rolling";
+    else if (label.includes("weekly")) windowKey = "weekly";
+    else if (label.includes("monthly")) windowKey = "monthly";
+
+    if (windowKey) result[windowKey] = { usagePercent, resetInSec };
+  }
+
+  return result;
+}
+
+// ─── main adapter ────────────────────────────────────────────────────────────
+
+function buildQuotaWindows(scraped: Partial<Record<"rolling" | "weekly" | "monthly", ScrapedWindow>>): QuotaWindow[] {
+  const windowDefs: Array<{ key: "rolling" | "weekly" | "monthly"; label: "5h" | "7d" | "30d" }> = [
+    { key: "rolling", label: "5h" },
+    { key: "weekly", label: "7d" },
+    { key: "monthly", label: "30d" },
+  ];
+
+  const windows: QuotaWindow[] = [];
+  const now = Date.now();
+
+  for (const def of windowDefs) {
+    const w = scraped[def.key];
+    if (!w || !Number.isFinite(w.usagePercent) || !Number.isFinite(w.resetInSec)) continue;
+
+    const percentRemaining = Math.min(100, Math.max(0, 100 - w.usagePercent));
+    windows.push({
+      label: def.label,
+      percentRemaining,
+      resetsAt: new Date(now + Math.max(0, w.resetInSec) * 1000),
+    });
+  }
+
+  return windows;
+}
+
+export function createOpenCodeGoQuotaAdapter(options: OpenCodeGoOptions): QuotaAdapter {
   return {
     provider: "opencode-go",
-    async getQuota() {
-      // Placeholder: scrape https://opencode.ai/workspace/<workspaceId>/go in the next phase.
-      return undefined;
+    async getQuota(ctx: QuotaAdapterContext): Promise<QuotaStatus | undefined> {
+      const { workspaceId, authCookie } = options;
+      if (!workspaceId || !authCookie) {
+        const missing = [];
+        if (!workspaceId) missing.push("workspaceId");
+        if (!authCookie) missing.push("OPENCODE_GO_AUTH_COOKIE");
+        return {
+          provider: "opencode-go",
+          windows: [],
+          fetchedAt: new Date(),
+          error: `opencode-go: set ${missing.join(" + ")}`,
+        };
+      }
+
+      const url = `https://opencode.ai/workspace/${encodeURIComponent(workspaceId)}/go`;
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), SCRAPE_TIMEOUT_MS);
+
+      // Merge the caller's signal if provided.
+      const onAbort = () => controller.abort();
+      ctx.signal?.addEventListener("abort", onAbort, { once: true });
+
+      try {
+        const response = await fetch(url, {
+          headers: {
+            Cookie: `auth=${authCookie}`,
+            "User-Agent": USER_AGENT,
+            Accept: "text/html",
+          },
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(`OpenCode Go dashboard error ${response.status}`);
+        }
+
+        // Detect login redirect.
+        if (!response.url.includes(`/workspace/${workspaceId}/go`)) {
+          throw new Error("OpenCode Go auth invalid or session expired");
+        }
+
+        const html = await response.text();
+
+        // Try SolidJS SSR format first.
+        let rolling: ScrapedWindow | undefined = parseWindow(html, "rollingUsage") ?? undefined;
+        let weekly: ScrapedWindow | undefined = parseWindow(html, "weeklyUsage") ?? undefined;
+        let monthly: ScrapedWindow | undefined = parseWindow(html, "monthlyUsage") ?? undefined;
+
+        // Fall back to data-slot HTML if SSR found nothing.
+        if (!rolling && !weekly && !monthly) {
+          const dataSlot = parseDataSlotFormat(html);
+          rolling = dataSlot.rolling;
+          weekly = dataSlot.weekly;
+          monthly = dataSlot.monthly;
+        }
+
+        const windows = buildQuotaWindows({ rolling, weekly, monthly });
+        return windows.length ? { provider: "opencode-go", windows, fetchedAt: new Date() } : undefined;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(`OpenCode Go quota fetch failed: ${message.slice(0, 200)}`);
+      } finally {
+        clearTimeout(timeout);
+        ctx.signal?.removeEventListener("abort", onAbort);
+      }
     },
   };
 }

@@ -27,7 +27,7 @@ export function formatStatusline(snapshot: StatusSnapshot): string {
     parts.push(`$${snapshot.sessionCost.toFixed(snapshot.sessionCost < 0.01 ? 4 : 3)}`);
   }
 
-  if (snapshot.quota?.windows.length) {
+  if (snapshot.quota?.windows.length || snapshot.quota?.error) {
     parts.push(formatQuota(snapshot.quota));
   }
 
@@ -53,6 +53,8 @@ function formatContext(tokens: number, maxTokens: number | undefined): string {
 }
 
 function formatQuota(quota: QuotaStatus): string {
+  if (quota.error) return quota.error;
+  if (!quota.windows.length) return "";
   return quota.windows.map(formatQuotaWindow).join(" | ");
 }
 

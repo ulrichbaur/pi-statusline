@@ -17,7 +17,9 @@ export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter
 
     const provider = ctx.model?.provider;
     const quota = await resolveQuota(ctx, adapters).catch(() => undefined);
-    if (quota && provider) lastQuotaByProvider.set(provider, quota);
+    if (quota && provider && (quota.windows.length > 0 || quota.error)) {
+      lastQuotaByProvider.set(provider, quota);
+    }
 
     const snapshot: StatusSnapshot = {
       provider,

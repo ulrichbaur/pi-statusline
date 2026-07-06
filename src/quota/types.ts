@@ -10,6 +10,8 @@ export type QuotaStatus = {
   provider: QuotaProvider;
   windows: QuotaWindow[];
   fetchedAt: Date;
+  /** Shown in-place when windows is empty, e.g. missing credentials. */
+  error?: string;
 };
 
 export type QuotaAdapterContext = {
