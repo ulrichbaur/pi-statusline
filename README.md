@@ -1,8 +1,8 @@
 # pi-statusline
 
-Personal [pi](https://pi.dev) extension that adds a compact provider-neutral status line with model, thinking level, context usage, session cost, and eventually quota windows.
+Personal [pi](https://pi.dev) extension that adds a provider-neutral status line with model, thinking level, context usage, session cost, cache hit rate, and provider quota windows.
 
-This is intended to replace a heavier `pi-better-openai` setup while avoiding custom footer ownership. It uses `ctx.ui.setStatus(...)` only.
+In the TUI it replaces the default footer via `ctx.ui.setFooter` with two lines: location, branch, and session name on top, the status line below. Other UI modes are not supported.
 
 ## Local testing
 
@@ -29,7 +29,7 @@ Debug the effective non-secret config:
 ## Install locally
 
 ```bash
-pi install /home/ub/side/pi-statusline
+pi install /path/to/pi-statusline
 ```
 
 Then restart pi or run `/reload`.
@@ -42,7 +42,7 @@ Global config only:
 ~/.pi/agent/pi-statusline.json
 ```
 
-Example:
+Example (both quota adapters default to enabled; the file is optional):
 
 ```json
 {
@@ -52,12 +52,6 @@ Example:
   "quotas": {
     "codex": true,
     "opencodeGo": true
-  },
-  "display": {
-    "showProvider": true,
-    "showThinking": true,
-    "showContext": true,
-    "showCost": true
   }
 }
 ```
@@ -68,26 +62,31 @@ Secrets stay in environment variables, not JSON:
 export OPENCODE_GO_AUTH_COOKIE='Fe26.2**...'
 ```
 
-## Current output
+## Quota adapters
+
+Only the adapter matching the active model's provider is queried. Fetches are cached for 60 seconds (15 seconds after a failure); after three consecutive failures the last known value is shown with a `(stale)` suffix.
+
+The Codex adapter fetches usage from the ChatGPT backend API, using credentials from the pi model registry (`openai-codex`) or `~/.pi/agent/auth.json`. The OpenCode Go adapter scrapes the dashboard usage page and needs `OPENCODE_GO_AUTH_COOKIE` plus `opencodeGo.workspaceId`.
+
+## Output
 
 Example:
 
 ```txt
-openai-codex/gpt-5.5 (low) · 2.2%/272k · $0.030
+openai-codex/gpt-5.5 (low) · 2.2%/272k · $0.030 CH97.3% · 5h: 84% ↺ 2h14m | weekly: 61% ↺ 3d6h
 ```
 
-## Status
+- `2.2%/272k`: context fill percentage and context window size
+- `$0.030`: cumulative session cost
+- `CH97.3%`: cache hit rate from the latest assistant message
+- `5h: 84% ↺ 2h14m`: quota window, showing percent remaining and time until reset
 
-Implemented:
+Context fill and quota remaining are ANSI color coded by severity (green → yellow → red as headroom shrinks).
 
-- pi package skeleton
-- global config loader
-- compact formatter
-- `ctx.ui.setStatus("pi-statusline", ...)`
-- session/model/thinking/message/turn refresh hooks
+## Credits
 
-Pending:
+The quota adapters borrow from prior art:
 
-- Codex quota adapter
-- OpenCode Go quota adapter
-- final quota display format
+- Codex usage endpoints and refresh/stale handling from [pi-quota-status](https://gitlab.com/mjfuertesf/pi-quota-status)
+- OpenCode Go dashboard scraping and parser-rot guard from [pi-go-bars](https://github.com/donrami/pi-go-bars)
+- token expiry check and `data-slot` HTML fallback parsing from [opencode-quota](https://github.com/slkiser/opencode-quota)
