@@ -3,12 +3,17 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { QuotaAdapter, QuotaAdapterContext, QuotaStatus, QuotaWindow } from "./types.js";
 
-export const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
+export const CODEX_USAGE_URLS = [
+  "https://chatgpt.com/backend-api/wham/usage",
+  "https://chatgpt.com/backend-api/codex/usage",
+] as const;
 const AUTH_FILE = join(process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent"), "auth.json");
 
 type CodexCredentials = {
   accessToken: string;
   accountId: string;
+  /** Epoch ms; only known when read from auth.json. */
+  expiresAt?: number;
 };
 
 type UsageWindow = {
@@ -34,18 +39,26 @@ export function createCodexQuotaAdapter(): QuotaAdapter {
     async getQuota(ctx) {
       const credentials = await getCodexCredentials(ctx);
       if (!credentials) return undefined;
+      if (credentials.expiresAt !== undefined && credentials.expiresAt < Date.now()) {
+        throw new Error("Codex token expired — re-run pi login");
+      }
 
-      const response = await fetch(CODEX_USAGE_URL, {
-        headers: {
-          accept: "*/*",
-          authorization: `Bearer ${credentials.accessToken}`,
-          "chatgpt-account-id": credentials.accountId,
-        },
-        signal: ctx.signal,
-      });
-      if (!response.ok) throw new Error(`Codex usage request failed (${response.status})`);
+      const headers = {
+        accept: "*/*",
+        authorization: `Bearer ${credentials.accessToken}`,
+        "chatgpt-account-id": credentials.accountId,
+      };
 
-      return normalizeCodexUsage((await response.json()) as CodexUsageResponse);
+      let lastStatus: number | undefined;
+      for (const url of CODEX_USAGE_URLS) {
+        const response = await fetch(url, { headers, signal: ctx.signal });
+        if (!response.ok) {
+          lastStatus = response.status;
+          continue;
+        }
+        return normalizeCodexUsage((await response.json()) as CodexUsageResponse);
+      }
+      throw new Error(`Codex usage request failed (${lastStatus})`);
     },
   };
 }
@@ -70,7 +83,8 @@ async function readCodexAuth(): Promise<CodexCredentials | undefined> {
     if (!isRecord(entry) || entry.type !== "oauth") return undefined;
     const accessToken = typeof entry.access === "string" ? entry.access.trim() : undefined;
     const accountId = typeof entry.accountId === "string" ? entry.accountId.trim() : typeof entry.account_id === "string" ? entry.account_id.trim() : undefined;
-    return accessToken && accountId ? { accessToken, accountId } : undefined;
+    const expiresAt = typeof entry.expires === "number" && Number.isFinite(entry.expires) ? entry.expires : undefined;
+    return accessToken && accountId ? { accessToken, accountId, expiresAt } : undefined;
   } catch {
     return undefined;
   }
