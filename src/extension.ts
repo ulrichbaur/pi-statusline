@@ -27,6 +27,7 @@ export default async function (pi: ExtensionAPI) {
   pi.on("thinking_level_select", async (_event, ctx) => update(ctx));
   pi.on("message_end", async (_event, ctx) => update(ctx));
   pi.on("turn_end", async (_event, ctx) => update(ctx));
+  pi.on("session_shutdown", async (_event, ctx) => statusline.dispose(ctx));
 
   pi.registerCommand("statusline-config", {
     description: "Show pi-statusline config path and effective non-secret config.",

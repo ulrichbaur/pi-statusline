@@ -1,19 +1,45 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { formatStatusline, type StatusSnapshot } from "./format.js";
 import type { QuotaAdapter, QuotaStatus } from "./quota/types.js";
 
-const STATUS_KEY = "pi-statusline";
-
 export type StatuslineRuntime = {
   update(ctx: ExtensionContext): Promise<void>;
+  dispose(ctx: ExtensionContext): void;
 };
 
 export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter[]): StatuslineRuntime {
   const lastQuotaByProvider = new Map<string, QuotaStatus>();
+  let footerInstalled = false;
+  let latestLine = "";
+  let requestRender: (() => void) | undefined;
+
+  function installFooter(ctx: ExtensionContext): void {
+    if (footerInstalled || ctx.mode !== "tui") return;
+    footerInstalled = true;
+    ctx.ui.setFooter((tui, theme, footerData) => {
+      requestRender = () => tui.requestRender();
+      const unsubscribe = footerData.onBranchChange?.(() => tui.requestRender());
+      return {
+        invalidate() {},
+        render(width: number): string[] {
+          return [
+            theme.fg("dim", formatLocationLine(ctx, footerData.getGitBranch())).slice(0, width),
+            latestLine.slice(0, width),
+          ];
+        },
+        dispose() {
+          unsubscribe?.();
+          if (requestRender) requestRender = undefined;
+        },
+      };
+    });
+  }
 
   async function update(ctx: ExtensionContext): Promise<void> {
-    if (!ctx.hasUI) return;
+    // TUI-only: the footer is the sole display surface.
+    if (!ctx.hasUI || ctx.mode !== "tui") return;
 
     const provider = ctx.model?.provider;
     const quota = await resolveQuota(ctx, adapters).catch(() => undefined);
@@ -31,10 +57,20 @@ export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter
       quota: quota ?? (provider ? lastQuotaByProvider.get(provider) : undefined),
     };
 
-    ctx.ui.setStatus(STATUS_KEY, formatStatusline(snapshot) || undefined);
+    latestLine = formatStatusline(snapshot);
+    installFooter(ctx);
+    requestRender?.();
   }
 
-  return { update };
+  function dispose(ctx: ExtensionContext): void {
+    if (ctx.mode === "tui" && footerInstalled) {
+      ctx.ui.setFooter(undefined);
+      footerInstalled = false;
+      requestRender = undefined;
+    }
+  }
+
+  return { update, dispose };
 }
 
 async function resolveQuota(ctx: ExtensionContext, adapters: QuotaAdapter[]): Promise<QuotaStatus | undefined> {
@@ -42,6 +78,30 @@ async function resolveQuota(ctx: ExtensionContext, adapters: QuotaAdapter[]): Pr
   const adapter = adapters.find((candidate) => candidate.provider === provider || provider?.includes(candidate.provider));
   if (!adapter) return undefined;
   return adapter.getQuota({ signal: ctx.signal, modelRegistry: ctx.modelRegistry });
+}
+
+function formatLocationLine(ctx: ExtensionContext, branch: string | null): string {
+  let line = formatCwdForFooter(ctx.cwd, process.env.HOME || process.env.USERPROFILE);
+  if (branch) line = `${line} (${branch})`;
+
+  const sessionName = ctx.sessionManager.getSessionName();
+  if (sessionName) line = `${line} • ${sessionName}`;
+
+  return line;
+}
+
+function formatCwdForFooter(cwd: string, home: string | undefined): string {
+  if (!home) return cwd;
+
+  const resolvedCwd = resolve(cwd);
+  const resolvedHome = resolve(home);
+  const relativeToHome = relative(resolvedHome, resolvedCwd);
+  const isInsideHome =
+    relativeToHome === "" ||
+    (relativeToHome !== ".." && !relativeToHome.startsWith(`..${sep}`) && !isAbsolute(relativeToHome));
+
+  if (!isInsideHome) return cwd;
+  return relativeToHome === "" ? "~" : `~${sep}${relativeToHome}`;
 }
 
 function readContextUsage(ctx: ExtensionContext): StatusSnapshot["context"] {
