@@ -1,5 +1,31 @@
 import type { QuotaStatus, QuotaWindow } from "./quota/types.js";
 
+// ─── ANSI colors ────────────────────────────────────────────────────────────
+
+const R = "\x1b[0m";
+const DIM = "\x1b[2m";
+const FOAM = "\x1b[38;5;116m";  // plenty of room
+const GOLD = "\x1b[38;5;222m";  // getting full
+const LOVE = "\x1b[38;5;211m";  // nearly full
+const IRIS = "\x1b[38;5;183m";  // accent
+
+const SEP = `${DIM}·${R}`;
+
+function fillColor(percent: number): string {
+  if (percent < 60) return FOAM;
+  if (percent < 85) return GOLD;
+  return LOVE;
+}
+
+function remainingColor(percentRemaining: number): string {
+  // invert: low remaining = bad
+  if (percentRemaining > 40) return FOAM;
+  if (percentRemaining > 15) return GOLD;
+  return LOVE;
+}
+
+// ─── snapshot / format ──────────────────────────────────────────────────────
+
 export type StatusSnapshot = {
   provider?: string;
   model?: string;
@@ -31,7 +57,7 @@ export function formatStatusline(snapshot: StatusSnapshot): string {
     parts.push(formatQuota(snapshot.quota));
   }
 
-  return parts.join(" · ");
+  return parts.join(` ${SEP} `);
 }
 
 function compactModel(model: string | undefined): string | undefined {
@@ -40,14 +66,16 @@ function compactModel(model: string | undefined): string | undefined {
 }
 
 function formatModelPart(modelPart: string, thinkingLevel: string | undefined): string {
-  if (!thinkingLevel || thinkingLevel === "off") return modelPart;
-  return `${modelPart} (${thinkingLevel})`;
+  const colored = `${IRIS}${modelPart}${R}`;
+  if (!thinkingLevel || thinkingLevel === "off") return colored;
+  return `${colored} ${DIM}(${thinkingLevel})${R}`;
 }
 
 function formatContext(tokens: number, maxTokens: number | undefined): string {
   if (maxTokens && maxTokens > 0) {
     const percent = (tokens / maxTokens) * 100;
-    return `${formatPercentValue(percent)}/${formatNumber(maxTokens)}`;
+    const color = fillColor(percent);
+    return `${color}${formatPercentValue(percent)}${R}/${formatNumber(maxTokens)}`;
   }
   return formatNumber(tokens);
 }
@@ -55,12 +83,13 @@ function formatContext(tokens: number, maxTokens: number | undefined): string {
 function formatQuota(quota: QuotaStatus): string {
   if (quota.error) return quota.error;
   if (!quota.windows.length) return "";
-  return quota.windows.map(formatQuotaWindow).join(" | ");
+  return quota.windows.map(formatQuotaWindow).join(` ${DIM}|${R} `);
 }
 
 function formatQuotaWindow(window: QuotaWindow): string {
-  const reset = window.resetsAt ? ` ↺ ${formatResetCountdown(window.resetsAt)}` : "";
-  return `${window.label}: ${formatPercent(window.percentRemaining)}${reset}`;
+  const color = remainingColor(window.percentRemaining);
+  const reset = window.resetsAt ? ` ${DIM}↺ ${formatResetCountdown(window.resetsAt)}${R}` : "";
+  return `${color}${window.label}: ${formatPercent(window.percentRemaining)}${R}${reset}`;
 }
 
 function formatResetCountdown(resetsAt: Date): string {
@@ -86,7 +115,7 @@ function formatPercentValue(value: number): string {
 }
 
 function formatNumber(value: number): string {
-  if (value >= 1_000_000) return `${trimFixed(value / 1_000_000)}m`;
+  if (value >= 1_000_000) return `${trimFixed(value / 1_000_000)}M`;
   if (value >= 1_000) return `${trimFixed(value / 1_000)}k`;
   return String(Math.round(value));
 }
