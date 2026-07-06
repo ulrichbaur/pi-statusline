@@ -35,6 +35,7 @@ export type StatusSnapshot = {
     maxTokens?: number;
   };
   sessionCost?: number;
+  cacheHitRate?: number;
   quota?: QuotaStatus;
 };
 
@@ -49,9 +50,14 @@ export function formatStatusline(snapshot: StatusSnapshot): string {
     parts.push(formatContext(snapshot.context.tokens, snapshot.context.maxTokens));
   }
 
+  const costParts: string[] = [];
   if (typeof snapshot.sessionCost === "number" && snapshot.sessionCost > 0) {
-    parts.push(`$${snapshot.sessionCost.toFixed(snapshot.sessionCost < 0.01 ? 4 : 3)}`);
+    costParts.push(`$${snapshot.sessionCost.toFixed(snapshot.sessionCost < 0.01 ? 4 : 3)}`);
   }
+  if (typeof snapshot.cacheHitRate === "number" && !Number.isNaN(snapshot.cacheHitRate)) {
+    costParts.push(`CH${snapshot.cacheHitRate.toFixed(1)}%`);
+  }
+  if (costParts.length) parts.push(costParts.join(" "));
 
   if (snapshot.quota?.windows.length || snapshot.quota?.error) {
     parts.push(formatQuota(snapshot.quota));

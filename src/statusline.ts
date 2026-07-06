@@ -27,6 +27,7 @@ export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter
       thinkingLevel: pi.getThinkingLevel(),
       context: readContextUsage(ctx),
       sessionCost: readSessionCost(ctx),
+      cacheHitRate: readCacheHitRate(ctx),
       quota: quota ?? (provider ? lastQuotaByProvider.get(provider) : undefined),
     };
 
@@ -57,4 +58,19 @@ function readSessionCost(ctx: ExtensionContext): number {
     total += message.usage?.cost?.total ?? 0;
   }
   return total;
+}
+
+function readCacheHitRate(ctx: ExtensionContext): number | undefined {
+  // CH from the latest assistant message, matching the default footer.
+  const entries = ctx.sessionManager.getBranch();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    const usage = (entry.message as AssistantMessage).usage;
+    if (!usage) continue;
+    const promptTokens = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+    if (promptTokens > 0) return ((usage.cacheRead ?? 0) / promptTokens) * 100;
+    break;
+  }
+  return undefined;
 }
