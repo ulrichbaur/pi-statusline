@@ -1,7 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { formatStatusline, type StatusSnapshot } from "./format.js";
+import { formatQuotaLine, formatStatusline, type StatusSnapshot } from "./format.js";
 import type { QuotaAdapter, QuotaStatus } from "./quota/types.js";
 
 export type StatuslineRuntime = {
@@ -13,6 +13,7 @@ export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter
   const lastQuotaByProvider = new Map<string, QuotaStatus>();
   let footerInstalled = false;
   let latestLine = "";
+  let latestQuotaLine = "";
   let requestRender: (() => void) | undefined;
 
   function installFooter(ctx: ExtensionContext): void {
@@ -24,10 +25,15 @@ export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter
       return {
         invalidate() {},
         render(width: number): string[] {
-          return [
-            theme.fg("dim", formatLocationLine(ctx, footerData.getGitBranch())).slice(0, width),
-            latestLine.slice(0, width),
+          const pad = width > 1 ? " " : "";
+          const avail = width > 1 ? width - 1 : width;
+          const lines: string[] = [
+            pad + theme.fg("dim", formatLocationLine(ctx, footerData.getGitBranch())).slice(0, avail),
+            pad + latestLine.slice(0, avail),
           ];
+          const quota = latestQuotaLine.slice(0, avail);
+          if (quota) lines.push(pad + quota);
+          return lines;
         },
         dispose() {
           unsubscribe?.();
@@ -58,6 +64,7 @@ export function createStatuslineRuntime(pi: ExtensionAPI, adapters: QuotaAdapter
     };
 
     latestLine = formatStatusline(snapshot);
+    latestQuotaLine = formatQuotaLine(snapshot);
     installFooter(ctx);
     requestRender?.();
   }

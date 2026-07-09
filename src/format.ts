@@ -59,11 +59,12 @@ export function formatStatusline(snapshot: StatusSnapshot): string {
   }
   if (costParts.length) parts.push(costParts.join(" "));
 
-  if (snapshot.quota?.windows.length || snapshot.quota?.error) {
-    parts.push(formatQuota(snapshot.quota));
-  }
-
   return parts.join(` ${SEP} `);
+}
+
+export function formatQuotaLine(snapshot: StatusSnapshot): string {
+  if (!snapshot.quota?.windows.length && !snapshot.quota?.error) return "";
+  return formatQuota(snapshot.quota);
 }
 
 function compactModel(model: string | undefined): string | undefined {
