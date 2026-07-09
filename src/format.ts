@@ -17,10 +17,9 @@ function fillColor(percent: number): string {
   return LOVE;
 }
 
-function remainingColor(percentRemaining: number): string {
-  // invert: low remaining = bad
-  if (percentRemaining > 40) return FOAM;
-  if (percentRemaining > 15) return GOLD;
+function usedColor(percentUsed: number): string {
+  if (percentUsed < 60) return FOAM;
+  if (percentUsed < 85) return GOLD;
   return LOVE;
 }
 
@@ -95,9 +94,10 @@ function formatQuota(quota: QuotaStatus): string {
 }
 
 function formatQuotaWindow(window: QuotaWindow): string {
-  const color = remainingColor(window.percentRemaining);
+  const percentUsed = 100 - window.percentRemaining;
+  const color = usedColor(percentUsed);
   const reset = window.resetsAt ? ` ${DIM}↺ ${formatResetCountdown(window.resetsAt)}${R}` : "";
-  return `${color}${window.label}: ${formatPercent(window.percentRemaining)}${R}${reset}`;
+  return `${color}${window.label}: ${percentUsed.toFixed(window.precision ?? 1)}%${R}${reset}`;
 }
 
 function formatResetCountdown(resetsAt: Date): string {
@@ -110,12 +110,6 @@ function formatResetCountdown(resetsAt: Date): string {
   if (hours > 0) return `${hours}h${minutes}m`;
   if (minutes > 0) return `${minutes}m`;
   return `${seconds}s`;
-}
-
-function formatPercent(value: number): string {
-  const clamped = Math.max(0, Math.min(100, value));
-  if (Number.isInteger(clamped)) return `${clamped}%`;
-  return formatPercentValue(clamped);
 }
 
 function formatPercentValue(value: number): string {

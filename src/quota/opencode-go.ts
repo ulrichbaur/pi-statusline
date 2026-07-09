@@ -92,6 +92,11 @@ function looksLikeDashboard(html: string): boolean {
 
 // ─── main adapter ────────────────────────────────────────────────────────────
 
+function decimalPlacesOf(value: number): number {
+  const parts = String(value).split(".");
+  return parts[1]?.length ?? 0;
+}
+
 function buildQuotaWindows(scraped: Partial<Record<"rolling" | "weekly" | "monthly", ScrapedWindow>>): QuotaWindow[] {
   const windowDefs: Array<{ key: "rolling" | "weekly" | "monthly"; label: "5h" | "7d" | "30d" }> = [
     { key: "rolling", label: "5h" },
@@ -107,9 +112,11 @@ function buildQuotaWindows(scraped: Partial<Record<"rolling" | "weekly" | "month
     if (!w || !Number.isFinite(w.usagePercent) || !Number.isFinite(w.resetInSec)) continue;
 
     const percentRemaining = Math.min(100, Math.max(0, 100 - w.usagePercent));
+    const precision = decimalPlacesOf(w.usagePercent);
     windows.push({
       label: def.label,
       percentRemaining,
+      precision,
       resetsAt: new Date(now + Math.max(0, w.resetInSec) * 1000),
     });
   }

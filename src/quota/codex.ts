@@ -101,19 +101,22 @@ function normalizeCodexUsage(data: CodexUsageResponse): QuotaStatus | undefined 
 }
 
 function normalizeWindow(label: "5h" | "7d", window: UsageWindow | null | undefined): QuotaWindow | undefined {
-  const percentRemaining = usedToLeftPercent(window?.used_percent);
-  if (percentRemaining === undefined) return undefined;
+  const usedPercent = window?.used_percent;
+  if (typeof usedPercent !== "number" || Number.isNaN(usedPercent)) return undefined;
+  const percentRemaining = Math.min(100, Math.max(0, 100 - usedPercent));
+  const precision = decimalPlacesOf(usedPercent);
   const resetSeconds = getResetSeconds(window);
   return {
     label,
     percentRemaining,
+    precision,
     resetsAt: resetSeconds === undefined ? undefined : new Date(Date.now() + resetSeconds * 1000),
   };
 }
 
-function usedToLeftPercent(value: number | null | undefined): number | undefined {
-  if (typeof value !== "number" || Number.isNaN(value)) return undefined;
-  return Math.min(100, Math.max(0, 100 - value));
+function decimalPlacesOf(value: number): number {
+  const parts = String(value).split(".");
+  return parts[1]?.length ?? 0;
 }
 
 function getResetSeconds(window: UsageWindow | null | undefined): number | undefined {

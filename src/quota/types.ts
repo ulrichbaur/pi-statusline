@@ -3,6 +3,8 @@ export type QuotaProvider = "codex" | "opencode-go";
 export type QuotaWindow = {
   label: string;
   percentRemaining: number;
+  /** Decimal places for display. Derived from the raw API value precision. */
+  precision?: number;
   resetsAt?: Date;
 };
 
